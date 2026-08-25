@@ -21,12 +21,24 @@ PREFIX="${ROOT}/out/${PROFILE}/${TARGET}"
 DIST="${ROOT}/dist"
 LINKAGE="shared"
 
+# MinGW appends .exe, so the probe check.sh left behind has a platform-dependent name. Resolving
+# it once here keeps the manifest and inventory from being silently skipped on Windows.
+probe="${PREFIX}/ffconfig"
+[[ -f "${probe}" ]] || probe="${PREFIX}/ffconfig.exe"
+runprobe() {
+	LD_LIBRARY_PATH="${PREFIX}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+		PATH="${PREFIX}/bin:${PATH}" "${probe}" "$@"
+}
+
 name="ffmpeg-${VERSION}-${PROFILE}-${LINKAGE}-${TARGET}"
 stage="${ROOT}/stage/${name}"
 
 rm -rf "${stage}"
 mkdir -p "${stage}" "${DIST}"
 cp -R "${PREFIX}/include" "${PREFIX}/lib" "${stage}/"
+# MinGW installs the DLLs into bin/, not lib/. Omitting it ships an archive with nothing
+# loadable in it — headers and import libraries only.
+[[ -d "${PREFIX}/bin" ]] && cp -R "${PREFIX}/bin" "${stage}/"
 
 # Upstream's own licence texts travel with the binaries — required for redistribution, and the
 # thing most prebuilt-binary sites omit.
@@ -59,13 +71,13 @@ configure
 $(sed 's/^/  /' "${PREFIX}/share/ffmpeg-prebuilt/configure-args.txt")
 
 full configure string as reported by the built libavutil
-  $("${PREFIX}/ffconfig" config 2>/dev/null || echo "(see check step output)")
+  $(runprobe config 2>/dev/null || echo "(see check step output)")
 EOF
 
 # The codec inventory, so a consumer can see exactly what an artifact can open before downloading
 # it a second time to find out.
-if [[ -x "${PREFIX}/ffconfig" ]]; then
-	"${PREFIX}/ffconfig" inventory > "${stage}/INVENTORY.txt"
+if [[ -f "${probe}" ]]; then
+	runprobe inventory > "${stage}/INVENTORY.txt"
 fi
 
 cd "${ROOT}/stage"

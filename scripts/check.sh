@@ -27,8 +27,26 @@ echo "==> building probe against ${PREFIX}"
 	-lavcodec -lavformat -lavutil -lswscale -lswresample \
 	-Wl,-rpath,"${libdir}" -o "${probe}"
 
-config="$("${probe}" config)"
-license="$("${probe}" license)"
+# Running the probe needs the runtime loader pointed at the freshly built libraries, and each
+# platform wants a different lever:
+#
+#   Linux   the executable's RUNPATH is not enough. ffconfig.c calls no swresample function, so
+#           --as-needed (default) drops -lswresample from DT_NEEDED; libavcodec then needs it
+#           TRANSITIVELY, and --enable-new-dtags (also default) emits RUNPATH, which — unlike
+#           RPATH — is not consulted when resolving a dependency's own dependencies.
+#   Windows MinGW installs the DLLs into bin/, not lib/, so they must be on PATH.
+#   macOS   the @rpath install names already resolve; setting the variable changes nothing.
+#
+# Set unconditionally: each is inert on the platforms that ignore it, which beats branching on
+# `uname` and getting one branch subtly wrong.
+runprobe() {
+	LD_LIBRARY_PATH="${libdir}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+		PATH="${PREFIX}/bin:${PATH}" \
+		"${probe}" "$@"
+}
+
+config="$(runprobe config)"
+license="$(runprobe license)"
 failures=0
 
 fail() { echo "  *** FAIL: $*"; failures=$((failures + 1)); }
@@ -59,7 +77,7 @@ done
 # before this passes. Two ways of being wrong must coincide for a bad artifact to escape.
 for enc in "${PROFILE_FORBID_ENCODERS[@]:-}"; do
 	[[ -z "${enc}" ]] && continue
-	if "${probe}" has-encoder "${enc}"; then
+	if runprobe has-encoder "${enc}"; then
 		fail "encoder ${enc} present, but tier '${PROFILE}' forbids it"
 	else
 		pass "encoder ${enc} absent"
