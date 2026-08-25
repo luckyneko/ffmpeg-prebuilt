@@ -43,10 +43,25 @@ Linkage is in the name alongside the tier because under LGPL they are different 
 linking satisfies the relinking requirement by itself, while a static build additionally owes
 consumers relinkable object files. Only shared is published.
 
-Each archive contains `include/`, `lib/`, upstream's licence texts, `MANIFEST.txt` (tier, full
-configure string, verified source hash, build commit) and `INVENTORY.txt` (every codec, muxer and
-demuxer). The manifest is what lets a consumer establish the tier **without executing anything**,
-which is the only option when cross-compiling.
+Each archive contains `include/`, `lib/`, `bin/` (the **`ffmpeg` and `ffprobe` executables**, and
+on Windows the DLLs), upstream's licence texts, `MANIFEST.txt` (tier, full configure string,
+verified source hash, build commit) and `INVENTORY.txt` (every codec, muxer and demuxer). The
+manifest is what lets a consumer establish the tier **without executing anything**, which is the
+only option when cross-compiling.
+
+The tools are relocatable: they carry an rpath of `@executable_path/../lib` (macOS) or
+`$ORIGIN/../lib` (Linux), so `bin/ffmpeg` works from wherever the archive is extracted, with no
+`LD_LIBRARY_PATH` and no install step. `check.sh` proves this by running them with a **cleared
+environment** — helped along, a binary with a broken rpath passes on the build machine and fails
+on every other one.
+
+Two consequences of the configuration, both deliberate and both one flag to change:
+
+- **No network.** The tools read local files only, not `http(s)://` inputs. This keeps a TLS
+  stack and its licensing surface out of the archive.
+- **No `libavdevice`**, so there is no capture-device input and **no `-f lavfi`** virtual source
+  (`testsrc`, `color`, …). Ordinary filtering with `-vf` is unaffected — `libavfilter` is
+  included, since the `ffmpeg` CLI cannot be built without it.
 
 Builds configure with a neutral `--prefix=/ffmpeg-prebuilt` and install through `DESTDIR`, so no
 build machine's paths appear in the published configure string or in `lib/pkgconfig/*.pc` — two

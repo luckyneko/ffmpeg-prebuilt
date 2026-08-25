@@ -38,15 +38,20 @@ COMMON_ARGS=(
 	--prefix="${INSTALL_PREFIX}"
 	--enable-shared      # LGPL's relinking requirement is satisfied by dynamic linking alone;
 	--disable-static     # a static tier would additionally owe relinkable object files.
-	--disable-programs   # libraries only — consumers link, they do not shell out to the CLI.
 	--disable-doc
-	--disable-network    # transport belongs to the consumer; also drops the whole TLS stack
-	                     # and its licensing surface.
-	--disable-avdevice
-	--disable-avfilter
+	--disable-network    # no TLS stack, and no licensing surface from one. Note the consequence
+	                     # for the shipped tools: ffmpeg/ffprobe read LOCAL files only, not
+	                     # http(s):// inputs. One flag to change if that is ever wanted.
+	--disable-avdevice   # no capture devices; a live source is a separate concern.
+	                     # (libpostproc needs no flag: it was GPL-only and is gone in 8.x.)
 	--disable-debug
 	--enable-pic
 )
+
+# ffmpeg/ffprobe ship alongside the libraries, so programs are ENABLED — which drags in avfilter,
+# because the ffmpeg CLI is built on filtergraphs and will not configure without it. That is the
+# real cost of shipping the tools: one more library in every archive. ffplay is skipped
+# automatically wherever SDL2 is absent, which is every runner here.
 
 cd "${SRC_DIR}"
 echo "==> configure  ffmpeg ${FFMPEG_VERSION}  profile=${PROFILE}  target=${TARGET}"
