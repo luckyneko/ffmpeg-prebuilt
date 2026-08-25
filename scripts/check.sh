@@ -140,6 +140,28 @@ Darwin)
 		fi
 	done < <(find "${libdir}" -name '*.dylib' -type f)
 	;;
+Linux)
+	# The Linux equivalent, and it was missing while macOS had one — which is why a broken
+	# $ORIGIN rpath got as far as CI. Report the recorded value whatever it is: a wrong rpath is
+	# far easier to fix when the log says what actually arrived than when it only says "failed".
+	echo "==> relocatability"
+	reader=""
+	command -v readelf >/dev/null && reader="readelf -d"
+	command -v objdump >/dev/null && [[ -z "${reader}" ]] && reader="objdump -p"
+	if [[ -z "${reader}" ]]; then
+		echo "  (no readelf/objdump; skipping rpath inspection)"
+	else
+		for f in "${PREFIX}/bin/ffmpeg" "${libdir}/libavcodec.so"; do
+			[[ -e "${f}" ]] || continue
+			line="$(${reader} "${f}" 2>/dev/null | grep -E "RPATH|RUNPATH" | head -1 | sed 's/^ *//')"
+			if [[ "${line}" == *'$ORIGIN'* ]]; then
+				pass "$(basename "${f}"): ${line}"
+			else
+				fail "$(basename "${f}") has no \$ORIGIN rpath — recorded: ${line:-<none>}"
+			fi
+		done
+	fi
+	;;
 esac
 
 # The probe stays: package.sh reuses it for the manifest and inventory, and it lives beside the
