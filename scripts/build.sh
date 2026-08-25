@@ -75,6 +75,25 @@ mkdir -p "${PREFIX}"
 cp -R "${staging}${INSTALL_PREFIX}/." "${PREFIX}/"
 rm -rf "${staging}"
 
+# ELF targets get their $ORIGIN rpath here, after linking, rather than through --extra-ldflags.
+# patchelf takes the string as one bash-quoted argument, so there is no configure/make/shell
+# expansion chain to survive — which is what defeated the flag-based attempts.
+#
+# Applied to the libraries as well as the executables: RUNPATH is not inherited by a dependency,
+# so libavcodec must be able to find libswresample through its OWN rpath. From bin/ the path
+# resolves to ../lib, and from a library already in lib/ it resolves to lib/../lib — the same
+# directory either way.
+if [[ "${TARGET_NEEDS_ORIGIN_RPATH:-no}" == "yes" ]]; then
+	command -v patchelf >/dev/null || {
+		echo "patchelf is required for ${TARGET} but was not found" >&2
+		exit 1
+	}
+	echo "==> setting \$ORIGIN rpath"
+	while IFS= read -r f; do
+		patchelf --set-rpath '$ORIGIN/../lib' "${f}"
+	done < <(find "${PREFIX}/bin" "${PREFIX}/lib" -type f \( -name '*.so' -o -name '*.so.*' -o -perm -u+x \) 2>/dev/null)
+fi
+
 # Recorded here rather than recomposed later: the manifest must state what was ACTUALLY used.
 mkdir -p "${PREFIX}/share/ffmpeg-prebuilt"
 printf '%s\n' "${COMMON_ARGS[@]}" \

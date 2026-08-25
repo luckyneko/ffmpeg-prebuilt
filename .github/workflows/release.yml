@@ -69,7 +69,7 @@ jobs:
             brew install nasm pkg-config gnupg
           else
             sudo apt-get update
-            sudo apt-get install -y nasm pkg-config gnupg
+            sudo apt-get install -y nasm pkg-config gnupg patchelf
           fi
 
       - name: Fetch and GPG-verify upstream source
