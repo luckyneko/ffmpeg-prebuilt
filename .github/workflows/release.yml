@@ -1,0 +1,126 @@
+name: release
+
+# Build one pinned FFmpeg for one licence tier across every supported target, verify each
+# artifact against the tier it claims, and publish the set as a GitHub Release.
+#
+# Manual dispatch only. A release is a redistribution with licence obligations attached; it
+# should be a decision someone makes, never something a push triggers.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ffmpeg_version:
+        description: "Upstream FFmpeg release (e.g. 8.1.2)"
+        required: true
+        default: "8.1.2"
+      profile:
+        description: "Licence tier"
+        required: true
+        default: "lgpl"
+        type: choice
+        options: [lgpl, gpl]
+      publish:
+        description: "Publish a GitHub Release (otherwise build and verify only)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ inputs.profile }} · ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false # one platform failing must not hide the others' results
+      matrix:
+        include:
+          - { target: macos-arm64, runner: macos-15, shell: bash }
+          - { target: macos-x86_64, runner: macos-13, shell: bash }
+          - { target: linux-x86_64, runner: ubuntu-24.04, shell: bash }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm, shell: bash }
+          - { target: windows-x86_64, runner: windows-2022, shell: "msys2 {0}" }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # FFmpeg builds under MinGW on Windows; MSVC consumers link the resulting DLLs through the
+      # .lib import libraries the build emits.
+      - name: Set up MSYS2
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            base-devel mingw-w64-ucrt-x86_64-toolchain
+            nasm pkgconf diffutils gnupg zip tar
+
+      - name: Install prerequisites
+        if: runner.os != 'Windows'
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            brew install nasm pkg-config gnupg
+          else
+            sudo apt-get update
+            sudo apt-get install -y nasm pkg-config gnupg
+          fi
+
+      - name: Fetch and GPG-verify upstream source
+        run: ./scripts/fetch-source.sh "${{ inputs.ffmpeg_version }}"
+
+      - name: Build
+        run: |
+          FFMPEG_VERSION="${{ inputs.ffmpeg_version }}" \
+          PROFILE="${{ inputs.profile }}" \
+          TARGET="${{ matrix.target }}" \
+          PREFIX="$PWD/out/${{ inputs.profile }}/${{ matrix.target }}" \
+          ./scripts/build.sh
+
+      # Before packaging, not after: a mislabelled artifact must never reach a release, and the
+      # tier is a claim the build has to earn.
+      - name: Verify artifact matches its licence tier
+        run: ./scripts/check.sh "$PWD/out/${{ inputs.profile }}/${{ matrix.target }}" "${{ inputs.profile }}"
+
+      - name: Package
+        env:
+          BUILD_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          BUILD_COMMIT: ${{ github.sha }}
+        run: ./scripts/package.sh "${{ inputs.ffmpeg_version }}" "${{ inputs.profile }}" "${{ matrix.target }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-${{ inputs.ffmpeg_version }}-${{ inputs.profile }}-${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+
+      # SHA256SUMS is part of the release rather than a convenience: it is what a consuming
+      # build system pins against.
+      - name: Checksums
+        run: cd dist && sha256sum * | tee SHA256SUMS
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ffmpeg-${{ inputs.ffmpeg_version }}-${{ inputs.profile }}
+          name: FFmpeg ${{ inputs.ffmpeg_version }} (${{ inputs.profile }}, shared)
+          files: dist/*
+          body: |
+            Shared FFmpeg ${{ inputs.ffmpeg_version }}, `${{ inputs.profile }}` tier, built from the
+            upstream release tarball after GPG signature verification. Every artifact was checked
+            against the tier it is named for before publication.
+
+            **Corresponding source:** https://ffmpeg.org/releases/ffmpeg-${{ inputs.ffmpeg_version }}.tar.xz
+            (unpatched). Build scripts: this repository at `${{ github.sha }}`.
+            Each archive carries `MANIFEST.txt` (tier, full configure string, source hash),
+            `INVENTORY.txt` (codecs, muxers, demuxers) and upstream's licence texts.

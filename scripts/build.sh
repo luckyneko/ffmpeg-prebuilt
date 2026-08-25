@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Build one FFmpeg for one (profile x target) pair, as shared libraries.
+#
+# The configure line is composed from exactly three parts: a fixed common set, the licence
+# PROFILE, and the TARGET. Nothing else may add flags — that is what makes the published
+# configure string a function of the artifact's name, and therefore checkable (see check.sh).
+#
+# Usage: FFMPEG_VERSION=8.1.2 PROFILE=lgpl TARGET=macos-arm64 PREFIX=/path/out scripts/build.sh
+
+set -euo pipefail
+
+FFMPEG_VERSION="${FFMPEG_VERSION:?set FFMPEG_VERSION}"
+PROFILE="${PROFILE:?set PROFILE (see profiles/)}"
+TARGET="${TARGET:?set TARGET (see targets/)}"
+PREFIX="${PREFIX:?set PREFIX}"
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SRC_DIR="${SRC_DIR:-${ROOT}/src/ffmpeg-${FFMPEG_VERSION}}"
+JOBS="${JOBS:-$( (command -v nproc >/dev/null && nproc) || sysctl -n hw.ncpu || echo 4)}"
+
+[[ -f "${ROOT}/profiles/${PROFILE}.conf" ]] || { echo "no such profile: ${PROFILE}" >&2; exit 2; }
+[[ -f "${ROOT}/targets/${TARGET}.conf" ]] || { echo "no such target: ${TARGET}" >&2; exit 2; }
+
+# shellcheck source=/dev/null
+source "${ROOT}/profiles/${PROFILE}.conf"
+# shellcheck source=/dev/null
+source "${ROOT}/targets/${TARGET}.conf"
+
+# A NEUTRAL prefix, staged into place with DESTDIR. Configuring with the real output directory
+# would bake this machine's absolute path into two places that ship: the configure string the
+# manifest publishes, and lib/pkgconfig/*.pc. Both would then differ per build machine, so two
+# artifacts of the same version could not be compared, and a consumer's pkg-config would point at
+# a directory that exists only on a CI runner.
+INSTALL_PREFIX="/ffmpeg-prebuilt"
+
+# Common to every artifact this repo publishes, regardless of tier or platform.
+COMMON_ARGS=(
+	--prefix="${INSTALL_PREFIX}"
+	--enable-shared      # LGPL's relinking requirement is satisfied by dynamic linking alone;
+	--disable-static     # a static tier would additionally owe relinkable object files.
+	--disable-programs   # libraries only — consumers link, they do not shell out to the CLI.
+	--disable-doc
+	--disable-network    # transport belongs to the consumer; also drops the whole TLS stack
+	                     # and its licensing surface.
+	--disable-avdevice
+	--disable-avfilter
+	--disable-debug
+	--enable-pic
+)
+
+cd "${SRC_DIR}"
+echo "==> configure  ffmpeg ${FFMPEG_VERSION}  profile=${PROFILE}  target=${TARGET}"
+
+# The ${a[@]+"${a[@]}"} dance is required, not decoration: macOS ships bash 3.2, where an EMPTY
+# array expanded under `set -u` is an unbound-variable error. The lgpl profile adds no flags at
+# all — it is defined by what it refuses — so the default tier is exactly the empty case.
+./configure "${COMMON_ARGS[@]}" \
+	${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} \
+	${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"}
+
+echo "==> build -j${JOBS}"
+make -j"${JOBS}"
+
+# Stage through DESTDIR, then lift the tree so ${PREFIX}/{include,lib} is the layout every later
+# step and the published archive expect.
+staging="${PREFIX}.destdir"
+rm -rf "${staging}" "${PREFIX}"
+make install DESTDIR="${staging}"
+mkdir -p "${PREFIX}"
+cp -R "${staging}${INSTALL_PREFIX}/." "${PREFIX}/"
+rm -rf "${staging}"
+
+# Recorded here rather than recomposed later: the manifest must state what was ACTUALLY used.
+mkdir -p "${PREFIX}/share/ffmpeg-prebuilt"
+printf '%s\n' "${COMMON_ARGS[@]}" \
+	${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} \
+	${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} \
+	> "${PREFIX}/share/ffmpeg-prebuilt/configure-args.txt"
+
+echo "==> installed to ${PREFIX}"

@@ -1,0 +1,94 @@
+# ffmpeg-prebuilt
+
+Prebuilt FFmpeg shared libraries and headers for macOS, Linux and Windows, built to a **declared
+licence tier** and verified against it before publication.
+
+It exists because no maintained public source offers an **LGPL-configured shared** FFmpeg across
+all three platforms. [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) covers Windows and
+Linux well but does not build macOS at all; ConanCenter's prebuilt binaries enable x264/x265 by
+default, so requesting an LGPL configuration changes the package id and silently falls back to a
+source build; Homebrew and most Linux distribution packages are GPL-configured. The remaining macOS
+options are either stale or ship only the `ffmpeg` executable rather than the libraries.
+
+## The point: a tier is earned, not asserted
+
+A filename cannot keep a promise. An FFmpeg configured `--enable-gpl` relicenses whatever links it,
+whether or not a GPL codec is ever called — so the failure that matters here is not a broken build,
+which is loud, but a GPL-configured binary published under an `lgpl` name, which is silent.
+
+Every artifact is therefore interrogated through its own API before packaging
+([`tools/ffconfig.c`](tools/ffconfig.c), [`scripts/check.sh`](scripts/check.sh)):
+
+| tier | asserted of the built library |
+| --- | --- |
+| `lgpl` | no `--enable-gpl`, no `--enable-nonfree`, and no `libx264` / `libx265` / `libfdk_aac` encoder |
+| `gpl` | `--enable-gpl` **present**, no `--enable-nonfree` |
+| `nonfree` | defined for completeness; **never published** — such binaries are not redistributable |
+
+The configure string and the actual encoder table are checked independently, so two different
+things have to be wrong at once for a mislabelled artifact to escape. On macOS the check also
+proves every dylib carries an `@rpath` install name, since an archive that bakes in an absolute
+path extracts fine and then fails to load anywhere but the build machine's directory layout —
+which CI would otherwise never notice, because CI builds in that layout.
+
+## Artifacts
+
+```
+ffmpeg-<version>-<tier>-shared-<target>.tar.xz     (.zip on Windows)
+```
+
+for `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, `windows-x86_64`.
+
+Linkage is in the name alongside the tier because under LGPL they are different products: shared
+linking satisfies the relinking requirement by itself, while a static build additionally owes
+consumers relinkable object files. Only shared is published.
+
+Each archive contains `include/`, `lib/`, upstream's licence texts, `MANIFEST.txt` (tier, full
+configure string, verified source hash, build commit) and `INVENTORY.txt` (every codec, muxer and
+demuxer). The manifest is what lets a consumer establish the tier **without executing anything**,
+which is the only option when cross-compiling.
+
+Builds configure with a neutral `--prefix=/ffmpeg-prebuilt` and install through `DESTDIR`, so no
+build machine's paths appear in the published configure string or in `lib/pkgconfig/*.pc` — two
+artifacts of the same version are then byte-comparable rather than differing by whichever runner
+produced them. The consequence is that the shipped `.pc` files carry that placeholder prefix:
+point `PKG_CONFIG_SYSROOT_DIR` at the extracted directory, or link against `include/` and `lib/`
+directly, which is what a CMake consumer does anyway.
+
+## Provenance
+
+`scripts/fetch-source.sh` verifies the upstream tarball's **GPG signature** against FFmpeg's
+published release signing key (`FCF986EA15E6E293A5644F10B4322F04D67658D8`) and requires the
+signature to come from that specific key — importing a key proves nothing on its own. The signature
+is the gate rather than a checksum, partly because a hash pinned here would only prove the tarball
+matches what some maintainer once downloaded, and partly because upstream publishes a `.asc` for
+every release and no `.sha256` at all. The observed hash is recorded afterwards, in the manifest.
+
+No patches are applied. If one ever becomes necessary it will live in this repository as a `.patch`
+and be published with the release, which is what the LGPL modification obligation asks for.
+
+## Building
+
+```sh
+scripts/fetch-source.sh 8.1.2
+FFMPEG_VERSION=8.1.2 PROFILE=lgpl TARGET=macos-arm64 PREFIX=$PWD/out scripts/build.sh
+scripts/check.sh $PWD/out lgpl
+```
+
+The configure line is composed from exactly three parts — a fixed common set, the licence
+[profile](profiles/), and the [target](targets/) — and nothing else may add flags. That is what
+makes the published configure string a function of the artifact's name, and therefore checkable.
+
+Releases are **manual dispatch only**: a release is a redistribution with obligations attached, so
+it should be a decision someone makes, not something a push triggers.
+
+## Using these binaries
+
+You are redistributing FFmpeg if you ship them. LGPL artifacts require preserving the notices,
+identifying the corresponding source (the manifest names it), and permitting relinking — which
+dynamic linking satisfies on its own. GPL artifacts additionally impose GPL terms on your combined
+work. Verify for yourself rather than trusting this README: `ffconfig config` on the shipped
+libraries reports exactly what was enabled.
+
+The build scripts in this repository are MIT-licensed. FFmpeg itself is not, and its own licence
+terms govern the binaries.

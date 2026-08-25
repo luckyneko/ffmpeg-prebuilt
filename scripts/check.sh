@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Prove a built tree is what its profile claims, BEFORE it is packaged or published.
+#
+# A licence tier is a claim, and a filename cannot keep a promise. The failure this guards
+# against is not "the build broke" — that is loud — but "a GPL-configured build shipped under an
+# lgpl name", which is silent, and which relicenses every consumer's combined work. So the tier's
+# assertions are checked against the linked library, via its own API.
+#
+# Usage: scripts/check.sh <prefix> <profile>
+
+set -euo pipefail
+
+PREFIX="${1:?usage: check.sh <prefix> <profile>}"
+PROFILE="${2:?usage: check.sh <prefix> <profile>}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# shellcheck source=/dev/null
+source "${ROOT}/profiles/${PROFILE}.conf"
+
+CC="${CC:-cc}"
+probe="${PREFIX}/ffconfig"
+libdir="${PREFIX}/lib"
+
+echo "==> building probe against ${PREFIX}"
+"${CC}" -std=c11 -O0 "${ROOT}/tools/ffconfig.c" \
+	-I"${PREFIX}/include" -L"${libdir}" \
+	-lavcodec -lavformat -lavutil -lswscale -lswresample \
+	-Wl,-rpath,"${libdir}" -o "${probe}"
+
+config="$("${probe}" config)"
+license="$("${probe}" license)"
+failures=0
+
+fail() { echo "  *** FAIL: $*"; failures=$((failures + 1)); }
+pass() { echo "  ok: $*"; }
+
+echo "==> licence tier '${PROFILE}'"
+echo "  license: ${license}"
+
+for flag in "${PROFILE_REQUIRE_ABSENT[@]:-}"; do
+	[[ -z "${flag}" ]] && continue
+	if [[ "${config}" == *"${flag}"* ]]; then
+		fail "${flag} present, but tier '${PROFILE}' forbids it"
+	else
+		pass "${flag} absent"
+	fi
+done
+
+for flag in "${PROFILE_REQUIRE_PRESENT[@]:-}"; do
+	[[ -z "${flag}" ]] && continue
+	if [[ "${config}" == *"${flag}"* ]]; then
+		pass "${flag} present"
+	else
+		fail "${flag} missing, but tier '${PROFILE}' requires it"
+	fi
+done
+
+# An independent second opinion: the configure string and the actual encoder table have to agree
+# before this passes. Two ways of being wrong must coincide for a bad artifact to escape.
+for enc in "${PROFILE_FORBID_ENCODERS[@]:-}"; do
+	[[ -z "${enc}" ]] && continue
+	if "${probe}" has-encoder "${enc}"; then
+		fail "encoder ${enc} present, but tier '${PROFILE}' forbids it"
+	else
+		pass "encoder ${enc} absent"
+	fi
+done
+
+if [[ -n "${PROFILE_LICENSE_MATCH:-}" && "${license}" != *"${PROFILE_LICENSE_MATCH}"* ]]; then
+	fail "reported license '${license}' does not contain '${PROFILE_LICENSE_MATCH}'"
+fi
+
+# Relocatability, on the platforms where an archive can silently bake in an absolute path. A
+# non-relocatable archive extracts fine and then fails to load from anywhere but the build
+# machine's directory layout — which CI would never notice, because CI builds in that layout.
+case "$(uname -s)" in
+Darwin)
+	echo "==> relocatability"
+	while IFS= read -r dylib; do
+		id="$(otool -D "${dylib}" | tail -1)"
+		if [[ "${id}" == @rpath/* ]]; then
+			pass "$(basename "${dylib}") id=${id}"
+		else
+			fail "$(basename "${dylib}") has non-relocatable install name: ${id}"
+		fi
+	done < <(find "${libdir}" -name '*.dylib' -type f)
+	;;
+esac
+
+# The probe stays: package.sh reuses it for the manifest and inventory, and it lives beside the
+# build tree rather than inside the archive, so it never ships.
+
+echo
+if ((failures)); then
+	echo "FAILED (${failures} failure(s))"
+	exit 1
+fi
+echo "PASSED — artifact matches profile '${PROFILE}'"
