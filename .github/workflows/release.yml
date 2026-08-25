@@ -71,7 +71,7 @@ jobs:
           fi
 
       - name: Fetch and GPG-verify upstream source
-        run: ./scripts/fetch-source.sh "${{ inputs.ffmpeg_version }}"
+        run: bash ./scripts/fetch-source.sh "${{ inputs.ffmpeg_version }}"
 
       - name: Build
         run: |
@@ -79,18 +79,18 @@ jobs:
           PROFILE="${{ inputs.profile }}" \
           TARGET="${{ matrix.target }}" \
           PREFIX="$PWD/out/${{ inputs.profile }}/${{ matrix.target }}" \
-          ./scripts/build.sh
+          bash ./scripts/build.sh
 
       # Before packaging, not after: a mislabelled artifact must never reach a release, and the
       # tier is a claim the build has to earn.
       - name: Verify artifact matches its licence tier
-        run: ./scripts/check.sh "$PWD/out/${{ inputs.profile }}/${{ matrix.target }}" "${{ inputs.profile }}"
+        run: bash ./scripts/check.sh "$PWD/out/${{ inputs.profile }}/${{ matrix.target }}" "${{ inputs.profile }}"
 
       - name: Package
         env:
           BUILD_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           BUILD_COMMIT: ${{ github.sha }}
-        run: ./scripts/package.sh "${{ inputs.ffmpeg_version }}" "${{ inputs.profile }}" "${{ matrix.target }}"
+        run: bash ./scripts/package.sh "${{ inputs.ffmpeg_version }}" "${{ inputs.profile }}" "${{ matrix.target }}"
 
       - uses: actions/upload-artifact@v4
         with:
