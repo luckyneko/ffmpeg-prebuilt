@@ -126,3 +126,8 @@ jobs:
             (unpatched). Build scripts: this repository at `${{ github.sha }}`.
             Each archive carries `MANIFEST.txt` (tier, full configure string, source hash),
             `INVENTORY.txt` (codecs, muxers, demuxers) and upstream's licence texts.
+
+            **macOS:** binaries are ad-hoc signed but not notarized. If you download in a
+            browser, macOS quarantines them and refuses to run them — clear it with
+            `xattr -dr com.apple.quarantine <extracted-dir>`. Downloads via curl, wget or
+            CMake's FetchContent are unaffected.

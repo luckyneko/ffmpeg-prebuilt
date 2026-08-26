@@ -55,6 +55,26 @@ The tools are relocatable: they carry an rpath of `@executable_path/../lib` (mac
 environment** — helped along, a binary with a broken rpath passes on the build machine and fails
 on every other one.
 
+### macOS: Gatekeeper and browser downloads
+
+The binaries are ad-hoc signed (the Apple Silicon linker default) but **not notarized**, because
+notarization needs a paid Apple Developer identity. Downloading the archive **in a browser** sets
+`com.apple.quarantine`, and macOS then refuses to run it:
+
+> Apple could not verify "ffmpeg" is free of malware that may harm your Mac or compromise your
+> privacy.
+
+Clear the attribute after extracting:
+
+```sh
+xattr -dr com.apple.quarantine ffmpeg-8.1.2-lgpl-shared-macos-arm64
+```
+
+**Downloads by tooling are unaffected.** `curl`, `wget`, CMake's `file(DOWNLOAD)` and therefore
+`FetchContent` do not set the quarantine attribute — only browsers and a few GUI apps do. So a
+build system consuming these archives never sees this, which is also why it went unnoticed: the
+archives were verified with `curl`, and the failure only appears on the browser path.
+
 Two consequences of the configuration, both deliberate and both one flag to change:
 
 - **No network.** The tools read local files only, not `http(s)://` inputs. This keeps a TLS
