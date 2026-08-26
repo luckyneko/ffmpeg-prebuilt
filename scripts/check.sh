@@ -125,6 +125,48 @@ if [[ -f "${toolexe}" ]]; then
 	esac
 fi
 
+# Self-containment. This is the check whose absence let a broken archive reach a release: the
+# published macOS build linked Homebrew's libX11 by absolute path, and CI could not tell because
+# that path existed on the runner. An artifact may depend only on OS-provided libraries and on
+# what it ships itself — never on the build machine.
+echo "==> self-containment"
+_herm_before=${failures}
+case "$(uname -s)" in
+Darwin)
+	while IFS= read -r f; do
+		while IFS= read -r dep; do
+			case "${dep}" in
+			/usr/lib/* | /System/* | @rpath/* | @executable_path/*) ;;
+			*) fail "$(basename "${f}") depends on non-system path: ${dep}" ;;
+			esac
+		done < <(otool -L "${f}" 2>/dev/null | tail -n +2 | awk '{print $1}')
+	done < <(find "${PREFIX}/bin" "${PREFIX}/lib" -type f \( -perm -u+x -o -name '*.dylib' \) ! -type l 2>/dev/null)
+	;;
+Linux)
+	while IFS= read -r f; do
+		while IFS= read -r dep; do
+			case "${dep}" in
+			/lib/* | /lib64/* | /usr/lib/* | /usr/lib64/*) ;;
+			*) fail "$(basename "${f}") depends on non-system path: ${dep}" ;;
+			esac
+		done < <(ldd "${f}" 2>/dev/null | awk '/=> \//{print $3}' | grep -v "^${PREFIX}")
+	done < <(find "${PREFIX}/bin" "${PREFIX}/lib" -type f \( -perm -u+x -o -name '*.so*' \) ! -type l 2>/dev/null)
+	;;
+MINGW* | MSYS* | CYGWIN*)
+	# Resolution is by name here, so the test is whether every imported DLL is either shipped
+	# beside the binary or absent from MSYS2 (hence a Windows system DLL).
+	mingw_bin="${MINGW_PREFIX:-/ucrt64}/bin"
+	while IFS= read -r f; do
+		while IFS= read -r dll; do
+			[[ -f "${PREFIX}/bin/${dll}" ]] && continue
+			[[ -f "${mingw_bin}/${dll}" ]] || continue
+			fail "$(basename "${f}") imports ${dll} from the build environment, and it is not shipped"
+		done < <(objdump -p "${f}" 2>/dev/null | awk '/DLL Name:/{print $3}')
+	done < <(find "${PREFIX}/bin" -type f \( -name '*.exe' -o -name '*.dll' \) 2>/dev/null)
+	;;
+esac
+if ((failures == _herm_before)); then pass "no dependency outside the OS or the archive"; fi
+
 # Relocatability, on the platforms where an archive can silently bake in an absolute path. A
 # non-relocatable archive extracts fine and then fails to load from anywhere but the build
 # machine's directory layout — which CI would never notice, because CI builds in that layout.

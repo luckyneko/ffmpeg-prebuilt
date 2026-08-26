@@ -42,6 +42,15 @@ COMMON_ARGS=(
 	--disable-network    # no TLS stack, and no licensing surface from one. Note the consequence
 	                     # for the shipped tools: ffmpeg/ffprobe read LOCAL files only, not
 	                     # http(s):// inputs. One flag to change if that is ever wanted.
+	--disable-autodetect # HERMETIC BUILDS. Without this, configure links whatever happens to be
+	                     # installed on the build machine: the first published macOS artifact
+	                     # picked up Homebrew's libX11 by absolute path and would not start on a
+	                     # clean machine, and CI could not see it because that path existed on the
+	                     # runner. It also means artifact contents drift with the runner image.
+	                     # Everything wanted is now enabled explicitly, and configure FAILS loudly
+	                     # if it is missing rather than quietly dropping it.
+	--enable-zlib        # wanted, not incidental: no zlib means no PNG encoder, so
+	                     # `ffmpeg -i in.mp4 out%04d.png` would stop working.
 	--disable-avdevice   # no capture devices; a live source is a separate concern.
 	                     # (libpostproc needs no flag: it was GPL-only and is gone in 8.x.)
 	--disable-debug
@@ -92,6 +101,32 @@ if [[ "${TARGET_NEEDS_ORIGIN_RPATH:-no}" == "yes" ]]; then
 	while IFS= read -r f; do
 		patchelf --set-rpath '$ORIGIN/../lib' "${f}"
 	done < <(find "${PREFIX}/bin" "${PREFIX}/lib" -type f \( -name '*.so' -o -name '*.so.*' -o -perm -u+x \) 2>/dev/null)
+fi
+
+# Windows resolves DLLs by NAME, not by path, so a missing import is invisible until the binary
+# is run on a machine that lacks it. The first published archive imported libgcc_s_seh-1.dll and
+# zlib1.dll from MSYS2 and shipped neither. -static-libgcc removes the first; the rest are copied
+# in here, to closure, so the archive stands alone.
+#
+# The rule for "is this a system DLL?" is simply whether MSYS2 provides it: anything present in
+# ${MINGW_PREFIX}/bin came from the build environment and must travel, and anything absent is a
+# Windows DLL that will be on the user's machine.
+if [[ "${TARGET_BUNDLE_DLLS:-no}" == "yes" ]]; then
+	echo "==> bundling non-system DLLs"
+	mingw_bin="${MINGW_PREFIX:-/ucrt64}/bin"
+	for _pass in 1 2 3; do
+		added=0
+		while IFS= read -r bin; do
+			while IFS= read -r dll; do
+				[[ -f "${PREFIX}/bin/${dll}" ]] && continue
+				[[ -f "${mingw_bin}/${dll}" ]] || continue # not from MSYS2 => a system DLL
+				cp "${mingw_bin}/${dll}" "${PREFIX}/bin/"
+				echo "   + ${dll}"
+				added=1
+			done < <(objdump -p "${bin}" 2>/dev/null | awk '/DLL Name:/{print $3}')
+		done < <(find "${PREFIX}/bin" -type f \( -name '*.exe' -o -name '*.dll' \))
+		((added)) || break
+	done
 fi
 
 # Recorded here rather than recomposed later: the manifest must state what was ACTUALLY used.
