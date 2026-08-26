@@ -63,6 +63,13 @@ Two consequences of the configuration, both deliberate and both one flag to chan
   (`testsrc`, `color`, …). Ordinary filtering with `-vf` is unaffected — `libavfilter` is
   included, since the `ffmpeg` CLI cannot be built without it.
 
+  This is a deliberate hold rather than a limitation of the build: nothing consumes device
+  capture today, so it is off until something asks. To enable it, drop `--disable-avdevice` from
+  `COMMON_ARGS` in `scripts/build.sh`; the archives then carry `libavdevice` as well, and
+  `-f lavfi` starts working. Expect per-platform variance if you do — device backends differ
+  (AVFoundation, V4L2/ALSA, dshow) and are the most likely source of a build that succeeds on one
+  runner and fails on another.
+
 Builds configure with a neutral `--prefix=/ffmpeg-prebuilt` and install through `DESTDIR`, so no
 build machine's paths appear in the published configure string or in `lib/pkgconfig/*.pc` — two
 artifacts of the same version are then byte-comparable rather than differing by whichever runner
