@@ -60,7 +60,7 @@ jobs:
           update: true
           install: >-
             base-devel mingw-w64-ucrt-x86_64-toolchain
-            nasm pkgconf diffutils gnupg zip tar
+            nasm pkgconf diffutils gnupg zip tar git
 
       - name: Install prerequisites
         if: runner.os != 'Windows'
@@ -69,11 +69,20 @@ jobs:
             brew install nasm pkg-config gnupg
           else
             sudo apt-get update
-            sudo apt-get install -y nasm pkg-config gnupg patchelf
+            # libva-dev is a BUILD-time header dependency of --enable-vaapi. Nothing of libva is
+            # linked into the artifact; check.sh's self-containment pass would fail if it were.
+            sudo apt-get install -y nasm pkg-config gnupg patchelf libva-dev
           fi
 
       - name: Fetch and GPG-verify upstream source
         run: bash ./scripts/fetch-source.sh "${{ inputs.ffmpeg_version }}"
+
+      # Only the targets that configure for NVENC read this; build.sh fails loudly if one does
+      # and the headers are absent, so a silently un-fetched dependency cannot become a silently
+      # missing encoder.
+      - name: Fetch pinned nv-codec-headers
+        if: runner.os != 'macOS'
+        run: bash ./scripts/fetch-headers.sh "$PWD/deps/${{ matrix.target }}"
 
       - name: Build
         run: |
@@ -86,7 +95,7 @@ jobs:
       # Before packaging, not after: a mislabelled artifact must never reach a release, and the
       # tier is a claim the build has to earn.
       - name: Verify artifact matches its licence tier
-        run: bash ./scripts/check.sh "$PWD/out/${{ inputs.profile }}/${{ matrix.target }}" "${{ inputs.profile }}"
+        run: bash ./scripts/check.sh "$PWD/out/${{ inputs.profile }}/${{ matrix.target }}" "${{ inputs.profile }}" "${{ matrix.target }}"
 
       - name: Package
         env:

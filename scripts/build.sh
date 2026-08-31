@@ -62,6 +62,19 @@ COMMON_ARGS=(
 # real cost of shipping the tools: one more library in every archive. ffplay is skipped
 # automatically wherever SDL2 is absent, which is every runner here.
 
+# A target asking for --enable-nvenc needs nv-codec-headers on the pkg-config path. They are
+# installed into a BUILD-TREE prefix by fetch-headers.sh and read only by configure, so they
+# never reach an artifact — nvenc links no NVIDIA library, it dlopen()s the driver at run time.
+# This is a search path, not a configure flag: the three-part rule above still holds.
+if [[ "${TARGET_NEEDS_FFNVCODEC:-no}" == "yes" ]]; then
+	nvprefix="${ROOT}/deps/${TARGET}"
+	[[ -f "${nvprefix}/lib/pkgconfig/ffnvcodec.pc" ]] || {
+		echo "${TARGET} needs nv-codec-headers; run scripts/fetch-headers.sh ${nvprefix} first" >&2
+		exit 1
+	}
+	export PKG_CONFIG_PATH="${nvprefix}/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
+fi
+
 cd "${SRC_DIR}"
 echo "==> configure  ffmpeg ${FFMPEG_VERSION}  profile=${PROFILE}  target=${TARGET}"
 

@@ -80,9 +80,14 @@ if [[ -f "${probe}" ]]; then
 	runprobe inventory > "${stage}/INVENTORY.txt"
 fi
 
+# Both forms unpack to ONE top-level ${name}/ directory. The zip used to be made from inside the
+# staged directory, so it had no top level at all and extracting it scattered bin/, include/,
+# lib/ and the licence texts into whatever directory the user happened to be in. FetchContent
+# hides that — it strips a single leading component either way — but file(ARCHIVE_EXTRACT) and
+# every human does not.
 cd "${ROOT}/stage"
 case "${TARGET}" in
-windows-*) (cd "${name}" && zip -qr "${DIST}/${name}.zip" .) ;;
+windows-*) zip -qr "${DIST}/${name}.zip" "${name}" ;;
 *) tar -cJf "${DIST}/${name}.tar.xz" "${name}" ;;
 esac
 

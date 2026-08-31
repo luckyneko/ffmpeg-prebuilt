@@ -6,16 +6,21 @@
 # lgpl name", which is silent, and which relicenses every consumer's combined work. So the tier's
 # assertions are checked against the linked library, via its own API.
 #
-# Usage: scripts/check.sh <prefix> <profile>
+# Usage: scripts/check.sh <prefix> <profile> <target>
 
 set -euo pipefail
 
-PREFIX="${1:?usage: check.sh <prefix> <profile>}"
-PROFILE="${2:?usage: check.sh <prefix> <profile>}"
+PREFIX="${1:?usage: check.sh <prefix> <profile> <target>}"
+PROFILE="${2:?usage: check.sh <prefix> <profile> <target>}"
+TARGET="${3:?usage: check.sh <prefix> <profile> <target>}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# Both halves of the configure line are asserted here: the PROFILE says what the tier forbids,
+# the TARGET says which encoders it was configured to provide.
 # shellcheck source=/dev/null
 source "${ROOT}/profiles/${PROFILE}.conf"
+# shellcheck source=/dev/null
+source "${ROOT}/targets/${TARGET}.conf"
 
 CC="${CC:-cc}"
 probe="${PREFIX}/ffconfig"
@@ -81,6 +86,21 @@ for enc in "${PROFILE_FORBID_ENCODERS[@]:-}"; do
 		fail "encoder ${enc} present, but tier '${PROFILE}' forbids it"
 	else
 		pass "encoder ${enc} absent"
+	fi
+done
+
+# The encoders the target's flags were FOR. Every hardware backend here is [autodetect], so
+# --disable-autodetect silently drops any that was not named — and a missing ENCODER is invisible
+# in a way a missing library is not: the build succeeds, the archive looks right, and the loss
+# only surfaces when someone tries to write a file. That is exactly how the first Linux and
+# Windows artifacts shipped with no H.264 encoder while macOS had two.
+echo "==> encoders required by target '${TARGET}'"
+for enc in "${TARGET_REQUIRE_ENCODERS[@]:-}"; do
+	[[ -z "${enc}" ]] && continue
+	if runprobe has-encoder "${enc}"; then
+		pass "encoder ${enc} present"
+	else
+		fail "encoder ${enc} missing, but target '${TARGET}' configures for it"
 	fi
 done
 
